@@ -3,113 +3,57 @@
 # ============================================================
 
 import pandas as pd
-import seaborn as sns
-
-from sklearn.preprocessing import OneHotEncoder, LabelEncoder
+from sklearn.datasets import load_iris
+from sklearn.preprocessing import LabelEncoder
+from category_encoders import TargetEncoder
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
 
-df = sns.load_dataset('titanic')
-df = df[['survived', 'age', 'sex', 'embarked', 'class']]
-df = df.dropna()
-df.head()
+X, y = load_iris(as_frame=True, return_X_y=True)
+y = y.rename('Flower')
 
-X = df.drop('survived', axis=1)
-y = df['survived']
+X_cat = X.copy()
+X_cat['Sepal_length_category'] = pd.cut(
+    X_cat['sepal length (cm)'], bins=3,
+    labels=['Small', 'Medium', 'Large']
+)
+X_cat = X_cat.drop(columns='sepal length (cm)')
+print(X_cat.head())
 
-print("Categorical features:", ['sex', 'embarked', 'class'])
+col = 'Sepal_length_category'
 
-onehot = pd.get_dummies(X, columns=['sex', 'embarked', 'class'], dtype=int)
+onehot = pd.get_dummies(X_cat, columns=[col], dtype=int)
+label = X_cat.copy()
+label[col] = LabelEncoder().fit_transform(X_cat[col])
+target = TargetEncoder().fit_transform(X_cat, y)
 
-print("One-Hot Encoded Data:")
-onehot.head()
+print("One-Hot:\n", onehot.head())
+print("Label:\n", label.head())
+print("Target:\n", target.head())
 
-label = X.copy()
+for name, data in {'One-Hot': onehot, 'Label': label, 'Target': target}.items():
+    print(name, data.memory_usage(deep=True).sum() / 1024, 'KB')
 
-for col in ['sex', 'embarked', 'class']:
-    label[col] = LabelEncoder().fit_transform(label[col])
-
-print("Label Encoded Data:")
-label.head()
-
-target = X.copy()
-
-for col in ['sex', 'embarked', 'class']:
-    means = pd.DataFrame({'feature': X[col], 'target': y}).groupby('feature')['target'].mean()
-    target[col] = X[col].map(means)
-
-print("Target Encoded Data:")
-target.head()
-
-memory = pd.DataFrame({
-    'Encoding': ['One-Hot', 'Label', 'Target'],
-    'Memory (KB)': [
-        onehot.memory_usage(deep=True).sum() / 1024,
-        label.memory_usage(deep=True).sum() / 1024,
-        target.memory_usage(deep=True).sum() / 1024
-    ]
-})
-
-memory
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
+datasets = {'One-Hot': onehot, 'Label': label, 'Target': target}
+Xtr, Xte, ytr, yte = train_test_split(
+    X_cat, y, test_size=0.2, random_state=42, stratify=y
 )
 
-X_train_oh = pd.get_dummies(X_train, columns=['sex', 'embarked', 'class'], dtype=int)
-X_test_oh = pd.get_dummies(X_test, columns=['sex', 'embarked', 'class'], dtype=int)
+for name in datasets:
+    if name == 'One-Hot':
+        train = pd.get_dummies(Xtr, columns=[col], dtype=int)
+        test = pd.get_dummies(Xte, columns=[col], dtype=int).reindex(columns=train.columns, fill_value=0)
+    elif name == 'Label':
+        enc = LabelEncoder()
+        train, test = Xtr.copy(), Xte.copy()
+        train[col] = enc.fit_transform(Xtr[col])
+        test[col] = enc.transform(Xte[col])
+    else:
+        enc = TargetEncoder()
+        train = enc.fit_transform(Xtr, ytr)
+        test = enc.transform(Xte)
 
-X_test_oh = X_test_oh.reindex(columns=X_train_oh.columns, fill_value=0)
-
-model_oh = LogisticRegression(max_iter=1000)
-model_oh.fit(X_train_oh, y_train)
-
-pred_oh = model_oh.predict(X_test_oh)
-
-print("One-Hot Accuracy:", accuracy_score(y_test, pred_oh))
-
-X_train_le = X_train.copy()
-X_test_le = X_test.copy()
-
-for col in ['sex', 'embarked', 'class']:
-    le = LabelEncoder()
-    X_train_le[col] = le.fit_transform(X_train_le[col])
-    X_test_le[col] = le.transform(X_test_le[col])
-
-model_le = LogisticRegression(max_iter=1000)
-model_le.fit(X_train_le, y_train)
-
-pred_le = model_le.predict(X_test_le)
-
-print("Label Encoding Accuracy:", accuracy_score(y_test, pred_le))
-
-X_train_te = X_train.copy()
-X_test_te = X_test.copy()
-
-for col in ['sex', 'embarked', 'class']:
-    means = pd.DataFrame({
-        'feature': X_train[col],
-        'target': y_train
-    }).groupby('feature')['target'].mean()
-
-    X_train_te[col] = X_train[col].map(means)
-    X_test_te[col] = X_test[col].map(means)
-
-model_te = LogisticRegression(max_iter=1000)
-model_te.fit(X_train_te, y_train)
-
-pred_te = model_te.predict(X_test_te)
-
-print("Target Encoding Accuracy:", accuracy_score(y_test, pred_te))
-
-results = pd.DataFrame({
-    'Encoding': ['One-Hot', 'Label', 'Target'],
-    'Accuracy': [
-        accuracy_score(y_test, pred_oh),
-        accuracy_score(y_test, pred_le),
-        accuracy_score(y_test, pred_te)
-    ]
-})
-
-results
+    model = LogisticRegression(max_iter=1000).fit(train, ytr)
+    pred = model.predict(test)
+    print(name, 'Accuracy:', accuracy_score(yte, pred))
